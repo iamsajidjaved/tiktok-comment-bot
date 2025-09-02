@@ -50,6 +50,13 @@ class TikTokContentScript {
         
         console.log('On TikTok video page, checking if automation is running...');
         
+        // Check if video is unavailable before proceeding
+        if (await this.isVideoUnavailable()) {
+            console.log('Video is unavailable - removing URL and moving to next');
+            await this.handleUnavailableVideo();
+            return;
+        }
+        
         // Always try to sync data to localStorage as backup
         await this.syncUrlsToLocalStorage();
         
@@ -114,6 +121,79 @@ class TikTokContentScript {
     isTikTokVideoPage() {
         return window.location.href.includes('tiktok.com') && 
                (window.location.href.includes('/@') && window.location.href.includes('/video/'));
+    }
+    
+    async isVideoUnavailable() {
+        // Common selectors for unavailable video messages on TikTok
+        const unavailableSelectors = [
+            // Text-based checks for unavailable videos
+            '*',  // We'll check text content of all elements
+        ];
+        
+        // Text patterns that indicate an unavailable video
+        const unavailablePatterns = [
+            /video.*currently.*unavailable/i,
+            /video.*not.*available/i,
+            /content.*unavailable/i,
+            /video.*removed/i,
+            /video.*deleted/i,
+            /this.*video.*is.*no.*longer.*available/i,
+            /sorry.*this.*video.*is.*not.*available/i,
+            /video.*has.*been.*removed/i
+        ];
+        
+        // Wait a bit for the page to fully load
+        await this.sleep(3000);
+        
+        // Check for unavailable video text in the page
+        const pageText = document.body.innerText || document.body.textContent || '';
+        
+        for (const pattern of unavailablePatterns) {
+            if (pattern.test(pageText)) {
+                console.log('Found unavailable video pattern:', pattern);
+                return true;
+            }
+        }
+        
+        // Also check specific elements that might contain error messages
+        const errorSelectors = [
+            '[data-e2e="browse-video-desc"]',
+            '.video-info',
+            '.error-message', 
+            '.not-available',
+            '.video-removed',
+            '.content-unavailable'
+        ];
+        
+        for (const selector of errorSelectors) {
+            const element = document.querySelector(selector);
+            if (element) {
+                const elementText = element.innerText || element.textContent || '';
+                for (const pattern of unavailablePatterns) {
+                    if (pattern.test(elementText)) {
+                        console.log('Found unavailable video in element:', selector);
+                        return true;
+                    }
+                }
+            }
+        }
+        
+        return false;
+    }
+    
+    async handleUnavailableVideo() {
+        console.log('Handling unavailable video - removing URL and proceeding to next');
+        
+        const currentUrl = window.location.href;
+        
+        // Remove current URL from storage
+        await this.removeUrlFromStorage(currentUrl);
+        
+        // Log the action for user awareness
+        console.log('Removed unavailable video URL and proceeding to next video');
+        
+        // Process the next URL
+        await this.processNextUrl();
     }
     
     async syncUrlsToLocalStorage() {
@@ -273,7 +353,7 @@ class TikTokContentScript {
                 await this.removeUrlFromStorage(url);
                 
                 // Display alert indicating comment has been posted
-                alert('Comment has been posted successfully!');
+                // alert('Comment has been posted successfully!');
                 
                 // Request the next URL to be processed
                 await this.processNextUrl();
@@ -1884,11 +1964,11 @@ class TikTokContentScript {
                     console.log('Got next URL from localStorage:', nextUrl);
                     // Use default delay and continue
                     const delay = 15; // Default 15 seconds
-                    alert(`Moving to next video in ${delay} seconds...`);
+                    console.log(`Moving to next video in ${delay} seconds...`);
                     await this.sleep(delay * 1000);
                     window.location.replace(nextUrl);
                 } else {
-                    alert('All videos have been processed! Automation complete.');
+                    console.log('All videos have been processed! Automation complete.');
                 }
                 return;
             }
@@ -1905,7 +1985,7 @@ class TikTokContentScript {
                     console.log('Extension context invalidated - using default delay');
                     // Use default delay if extension context is invalidated
                     const delay = 15; // Default 15 seconds
-                    alert(`Moving to next video in ${delay} seconds...`);
+                    console.log(`Moving to next video in ${delay} seconds...`);
                     await this.sleep(delay * 1000);
                     window.location.replace(response.nextUrl);
                     return;
@@ -1914,8 +1994,8 @@ class TikTokContentScript {
                 const delay = this.calculateRandomDelay(delayResponse);
                 console.log(`Waiting ${delay} seconds before opening next URL...`);
                 
-                // Show status to user
-                alert(`Moving to next video in ${delay} seconds...`);
+                // Log status to user
+                console.log(`Moving to next video in ${delay} seconds...`);
                 
                 // Wait for the delay
                 await this.sleep(delay * 1000);
@@ -1926,7 +2006,7 @@ class TikTokContentScript {
                 
             } else if (response && response.success && !response.nextUrl) {
                 console.log('No more URLs to process - automation complete');
-                alert('All videos have been processed! Automation complete.');
+                console.log('All videos have been processed! Automation complete.');
                 
                 // Notify background script that automation is complete
                 this.sendMessageSafely({
