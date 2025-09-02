@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TikTok Comment Automation</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>TikTok Comment Automation</h1>
+        </div>
+        
+        <div class="section">
+            <label for="urls">TikTok Video URLs</label>
+            <textarea 
+                id="urls" 
+                placeholder="Paste TikTok video URLs, one per line..."
+                rows="6"
+            ></textarea>
+        </div>
+        
+        <div class="section">
+            <label for="comment">Comment Message</label>
+            <textarea 
+                id="comment" 
+                placeholder="Enter your comment message..."
+                rows="3"
+            ></textarea>
+        </div>
+        
+        <div class="section delay-controls">
+            <div class="delay-group">
+                <label for="minDelay">Min Delay (seconds)</label>
+                <input type="number" id="minDelay" min="1" max="300" value="10">
+            </div>
+            <div class="delay-group">
+                <label for="maxDelay">Max Delay (seconds)</label>
+                <input type="number" id="maxDelay" min="1" max="300" value="30">
+            </div>
+        </div>
+        
+        <div class="controls">
+            <button id="startBtn" class="btn btn-primary">Start</button>
+            <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
+        </div>
+        
+        <div class="status">
+            <div id="status">Ready</div>
+            <div id="progress"></div>
+        </div>
+    </div>
+    
+    <script src="popup.js"></script>
+</body>
+</html>

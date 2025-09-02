@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "TikTok Comment Automation",
+  "version": "1.0",
+  "description": "Professional Chrome extension for automating TikTok comments",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://www.tiktok.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TikTok Comment Automation"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.tiktok.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
