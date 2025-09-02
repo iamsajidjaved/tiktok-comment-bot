@@ -50,6 +50,9 @@ class TikTokContentScript {
         
         console.log('On TikTok video page, checking if automation is running...');
         
+        // Always try to sync data to localStorage as backup
+        await this.syncUrlsToLocalStorage();
+        
         try {
             // Check if automation is running
             const response = await this.sendMessageSafely({
@@ -80,6 +83,28 @@ class TikTokContentScript {
                 }
             } else {
                 console.log('Automation not running or no comment set');
+                console.log('Checking localStorage for automation data as fallback...');
+                
+                // Always check localStorage as fallback when extension context fails
+                const comment = localStorage.getItem('tikTokExtensionComment');
+                const urlsData = localStorage.getItem('tikTokExtensionUrls');
+                
+                console.log('localStorage comment:', comment ? 'Found' : 'Not found');
+                console.log('localStorage URLs:', urlsData ? 'Found' : 'Not found');
+                
+                if (comment && urlsData) {
+                    const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
+                    if (urls.length > 0) {
+                        console.log('Found automation data in localStorage - starting automation');
+                        if (!this.isProcessing) {
+                            this.processComment(comment, window.location.href);
+                        }
+                    } else {
+                        console.log('No URLs remaining in localStorage');
+                    }
+                } else {
+                    console.log('No complete automation data found in localStorage');
+                }
             }
         } catch (error) {
             console.error('Error checking automation status:', error);
@@ -93,6 +118,9 @@ class TikTokContentScript {
     
     async syncUrlsToLocalStorage() {
         try {
+            console.log('Syncing data to localStorage...');
+            
+            // First try to get automation status and comment
             const response = await this.sendMessageSafely({
                 action: 'getAutomationStatus'
             });
@@ -101,6 +129,19 @@ class TikTokContentScript {
                 localStorage.setItem('tikTokExtensionComment', response.comment);
                 console.log('Synced comment to localStorage');
             }
+            
+            // Try to get current URLs from extension storage
+            const urlsResponse = await this.sendMessageSafely({
+                action: 'getAllUrls'
+            });
+            
+            if (urlsResponse && urlsResponse.success && urlsResponse.urls) {
+                localStorage.setItem('tikTokExtensionUrls', urlsResponse.urls);
+                console.log('Synced URLs to localStorage:', urlsResponse.urls);
+            } else {
+                console.log('Could not get URLs from extension storage');
+            }
+            
         } catch (error) {
             console.log('Could not sync to localStorage:', error);
         }

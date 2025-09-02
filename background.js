@@ -49,6 +49,11 @@ class TikTokAutomationBackground {
                     sendResponse(delaySettings);
                     break;
                     
+                case 'getAllUrls':
+                    const urlsResult = await this.getAllUrls();
+                    sendResponse(urlsResult);
+                    break;
+                    
                 case 'automationComplete':
                     this.handleAutomationComplete();
                     sendResponse({ success: true });
@@ -84,6 +89,12 @@ class TikTokAutomationBackground {
         this.currentIndex = 0;
         this.processedUrls = [];
         
+        // Save automation state to storage for recovery
+        await chrome.storage.local.set({
+            automationRunning: true,
+            automationData: data
+        });
+        
         // Get the active tab
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tabs.length === 0) {
@@ -106,12 +117,44 @@ class TikTokAutomationBackground {
         console.log('Stopping automation...');
         this.isRunning = false;
         this.currentTabId = null;
+        
+        // Clear automation state from storage
+        chrome.storage.local.set({
+            automationRunning: false,
+            automationData: null
+        });
+        
         // Don't immediately null the automation data in case other operations are using it
         setTimeout(() => {
             this.automationData = null;
         }, 1000); // Give other operations 1 second to finish
         this.currentIndex = 0;
         this.processedUrls = [];
+    }
+    
+    async restoreAutomationStateIfNeeded() {
+        // If not currently running, check if we should restore from storage
+        if (!this.isRunning) {
+            try {
+                const result = await chrome.storage.local.get(['automationRunning', 'automationData']);
+                
+                if (result.automationRunning && result.automationData) {
+                    console.log('Restoring automation state from storage');
+                    this.isRunning = true;
+                    this.automationData = result.automationData;
+                    this.currentIndex = 0;
+                    this.processedUrls = [];
+                    
+                    // Get active tab
+                    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                    if (tabs.length > 0) {
+                        this.currentTabId = tabs[0].id;
+                    }
+                }
+            } catch (error) {
+                console.error('Error restoring automation state:', error);
+            }
+        }
     }
     
     async processNextUrl() {
@@ -234,6 +277,13 @@ class TikTokAutomationBackground {
     handleAutomationComplete() {
         console.log('Automation completed - all URLs processed');
         this.isRunning = false;
+        
+        // Clear automation state from storage
+        chrome.storage.local.set({
+            automationRunning: false,
+            automationData: null
+        });
+        
         // Don't immediately null the automation data in case other operations are using it
         setTimeout(() => {
             this.automationData = null;
@@ -288,6 +338,19 @@ class TikTokAutomationBackground {
                 minDelay: 10,
                 maxDelay: 30
             };
+        }
+    }
+    
+    async getAllUrls() {
+        try {
+            const result = await chrome.storage.local.get(['urls']);
+            return {
+                success: true,
+                urls: result.urls || ''
+            };
+        } catch (error) {
+            console.error('Error getting all URLs:', error);
+            return { success: false, error: error.message, urls: '' };
         }
     }
     
