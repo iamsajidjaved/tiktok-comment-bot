@@ -8,6 +8,142 @@ class TikTokContentScript {
         chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             this.handleMessage(message, sender, sendResponse);
         });
+        
+        // Check if we should automatically start processing when page loads
+        this.checkAndStartAutomatically();
+        
+        // Also listen for URL changes (for single-page navigation)
+        this.setupURLChangeListener();
+    }
+    
+    setupURLChangeListener() {
+        let currentUrl = window.location.href;
+        
+        // Check for URL changes periodically
+        setInterval(() => {
+            if (window.location.href !== currentUrl) {
+                console.log('URL changed from', currentUrl, 'to', window.location.href);
+                currentUrl = window.location.href;
+                
+                // Wait a bit for the new page to load, then check for automation
+                setTimeout(() => {
+                    this.checkAndStartAutomatically();
+                }, 3000);
+            }
+        }, 1000);
+    }
+    
+    async checkAndStartAutomatically() {
+        // Wait for page to fully load
+        if (document.readyState !== 'complete') {
+            window.addEventListener('load', () => {
+                setTimeout(() => this.checkAndStartAutomatically(), 2000);
+            });
+            return;
+        }
+        
+        // Check if we're on a TikTok video page
+        if (!this.isTikTokVideoPage()) {
+            console.log('Not on a TikTok video page');
+            return;
+        }
+        
+        console.log('On TikTok video page, checking if automation is running...');
+        
+        try {
+            // Check if automation is running
+            const response = await this.sendMessageSafely({
+                action: 'getAutomationStatus'
+            });
+            
+            if (response && response.isRunning && response.comment) {
+                console.log('Automation is running - starting comment process automatically');
+                
+                // Sync URLs to localStorage as backup
+                this.syncUrlsToLocalStorage();
+                
+                // Start immediately if not already processing
+                if (!this.isProcessing) {
+                    this.processComment(response.comment, window.location.href);
+                }
+            } else if (response === null) {
+                console.log('Extension context invalidated - checking localStorage for automation data');
+                // Fallback: check if we have automation data in localStorage
+                const comment = localStorage.getItem('tikTokExtensionComment');
+                if (comment && this.getNextUrlFromLocalStorage()) {
+                    console.log('Found automation data in localStorage - continuing automation');
+                    if (!this.isProcessing) {
+                        this.processComment(comment, window.location.href);
+                    }
+                } else {
+                    console.log('No automation data found in localStorage either');
+                }
+            } else {
+                console.log('Automation not running or no comment set');
+            }
+        } catch (error) {
+            console.error('Error checking automation status:', error);
+        }
+    }
+    
+    isTikTokVideoPage() {
+        return window.location.href.includes('tiktok.com') && 
+               (window.location.href.includes('/@') && window.location.href.includes('/video/'));
+    }
+    
+    async syncUrlsToLocalStorage() {
+        try {
+            const response = await this.sendMessageSafely({
+                action: 'getAutomationStatus'
+            });
+            
+            if (response && response.comment) {
+                localStorage.setItem('tikTokExtensionComment', response.comment);
+                console.log('Synced comment to localStorage');
+            }
+        } catch (error) {
+            console.log('Could not sync to localStorage:', error);
+        }
+    }
+    
+    isExtensionContextValid() {
+        try {
+            return chrome.runtime && chrome.runtime.id;
+        } catch (error) {
+            return false;
+        }
+    }
+    
+    async sendMessageSafely(message) {
+        if (!this.isExtensionContextValid()) {
+            console.log('Extension context invalidated - skipping message');
+            return null;
+        }
+        
+        return new Promise((resolve, reject) => {
+            try {
+                chrome.runtime.sendMessage(message, (response) => {
+                    if (chrome.runtime.lastError) {
+                        const error = chrome.runtime.lastError;
+                        if (error.message && error.message.includes('Extension context invalidated')) {
+                            console.log('Extension context invalidated during message send');
+                            resolve(null);
+                        } else {
+                            reject(error);
+                        }
+                    } else {
+                        resolve(response);
+                    }
+                });
+            } catch (error) {
+                if (error.message && error.message.includes('Extension context invalidated')) {
+                    console.log('Extension context invalidated when trying to send message');
+                    resolve(null);
+                } else {
+                    reject(error);
+                }
+            }
+        });
     }
     
     async handleMessage(message, sender, sendResponse) {
@@ -90,7 +226,19 @@ class TikTokContentScript {
             // Verify comment was posted (optional)
             const success = await this.verifyCommentPosted();
             
-            chrome.runtime.sendMessage({
+            // If comment was posted successfully, remove URL and show alert
+            if (success) {
+                // Remove current URL from the text area
+                await this.removeUrlFromStorage(url);
+                
+                // Display alert indicating comment has been posted
+                alert('Comment has been posted successfully!');
+                
+                // Request the next URL to be processed
+                await this.processNextUrl();
+            }
+            
+            this.sendMessageSafely({
                 action: 'commentPosted',
                 success: success,
                 url: url
@@ -98,7 +246,7 @@ class TikTokContentScript {
             
         } catch (error) {
             console.error('Comment process error:', error.message || error.toString());
-            chrome.runtime.sendMessage({
+            this.sendMessageSafely({
                 action: 'commentPosted',
                 success: false,
                 url: url
@@ -1676,6 +1824,144 @@ class TikTokContentScript {
             style.display !== 'none' &&
             style.opacity !== '0'
         );
+    }
+    
+    async processNextUrl() {
+        try {
+            console.log('Requesting next URL to process...');
+            
+            // Get the next URL from storage
+            const response = await this.sendMessageSafely({
+                action: 'getNextUrl'
+            });
+            
+            if (!response) {
+                console.log('Extension context invalidated - using localStorage fallback to get next URL');
+                // Fallback: get next URL from localStorage
+                const nextUrl = this.getNextUrlFromLocalStorage();
+                if (nextUrl) {
+                    console.log('Got next URL from localStorage:', nextUrl);
+                    // Use default delay and continue
+                    const delay = 15; // Default 15 seconds
+                    alert(`Moving to next video in ${delay} seconds...`);
+                    await this.sleep(delay * 1000);
+                    window.location.replace(nextUrl);
+                } else {
+                    alert('All videos have been processed! Automation complete.');
+                }
+                return;
+            }
+            
+            if (response && response.success && response.nextUrl) {
+                console.log('Opening next URL:', response.nextUrl);
+                
+                // Get delay settings
+                const delayResponse = await this.sendMessageSafely({
+                    action: 'getDelaySettings'
+                });
+                
+                if (!delayResponse) {
+                    console.log('Extension context invalidated - using default delay');
+                    // Use default delay if extension context is invalidated
+                    const delay = 15; // Default 15 seconds
+                    alert(`Moving to next video in ${delay} seconds...`);
+                    await this.sleep(delay * 1000);
+                    window.location.replace(response.nextUrl);
+                    return;
+                }
+                
+                const delay = this.calculateRandomDelay(delayResponse);
+                console.log(`Waiting ${delay} seconds before opening next URL...`);
+                
+                // Show status to user
+                alert(`Moving to next video in ${delay} seconds...`);
+                
+                // Wait for the delay
+                await this.sleep(delay * 1000);
+                
+                // Navigate to the next URL (this will reload the page and re-initialize the content script)
+                console.log('Navigating to next URL...');
+                window.location.replace(response.nextUrl);
+                
+            } else if (response && response.success && !response.nextUrl) {
+                console.log('No more URLs to process - automation complete');
+                alert('All videos have been processed! Automation complete.');
+                
+                // Notify background script that automation is complete
+                this.sendMessageSafely({
+                    action: 'automationComplete'
+                });
+            } else {
+                console.error('Failed to get next URL:', response?.error);
+            }
+            
+        } catch (error) {
+            console.error('Error processing next URL:', error);
+        }
+    }
+    
+    calculateRandomDelay(delayResponse) {
+        if (delayResponse && delayResponse.success) {
+            const min = delayResponse.minDelay || 10;
+            const max = delayResponse.maxDelay || 30;
+            return Math.floor(Math.random() * (max - min + 1)) + min;
+        }
+        return 15; // Default delay
+    }
+    
+    async removeUrlFromStorage(url) {
+        try {
+            const response = await this.sendMessageSafely({
+                action: 'removeUrlFromStorage',
+                url: url
+            });
+            
+            if (!response) {
+                console.log('Extension context invalidated - using localStorage fallback to remove URL');
+                // Fallback: use localStorage to manage URLs when extension context is invalid
+                this.removeUrlFromLocalStorage(url);
+                return true;
+            }
+            
+            if (response && response.success) {
+                console.log('URL removed from storage:', url);
+                return true;
+            } else {
+                console.error('Failed to remove URL from storage:', response?.error || 'Unknown error');
+                return false;
+            }
+        } catch (error) {
+            console.error('Error removing URL from storage:', error);
+            return false;
+        }
+    }
+    
+    removeUrlFromLocalStorage(urlToRemove) {
+        try {
+            const urlsData = localStorage.getItem('tikTokExtensionUrls');
+            if (urlsData) {
+                const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
+                const updatedUrls = urls.filter(url => url !== urlToRemove);
+                localStorage.setItem('tikTokExtensionUrls', updatedUrls.join('\n'));
+                console.log('URL removed from localStorage:', urlToRemove);
+            }
+        } catch (error) {
+            console.error('Error removing URL from localStorage:', error);
+        }
+    }
+    
+    getNextUrlFromLocalStorage() {
+        try {
+            const urlsData = localStorage.getItem('tikTokExtensionUrls');
+            if (urlsData) {
+                const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
+                return urls.length > 0 ? urls[0] : null;
+            }
+            return null;
+        } catch (error) {
+            console.error('Error getting next URL from localStorage:', error);
+            return null;
+        }
     }
     
     sleep(ms) {

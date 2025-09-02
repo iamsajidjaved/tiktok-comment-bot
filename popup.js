@@ -169,6 +169,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Update URLs textarea to remove processed URLs
         document.getElementById('urls').value = message.remainingUrls.join('\n');
         automation.saveState();
+    } else if (message.action === 'updateUrls') {
+        // Update the URLs textarea when a URL is removed
+        document.getElementById('urls').value = message.urls;
+        automation.saveState();
     } else if (message.action === 'automationError') {
         automation.isRunning = false;
         automation.saveState();

@@ -12,26 +12,69 @@ class TikTokAutomationBackground {
     init() {
         chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             this.handleMessage(message, sender, sendResponse);
+            return true; // Keep message channel open for async response
         });
     }
     
     async handleMessage(message, sender, sendResponse) {
-        switch (message.action) {
-            case 'startAutomation':
-                await this.startAutomation(message.data);
-                break;
+        try {
+            switch (message.action) {
+                case 'startAutomation':
+                    await this.startAutomation(message.data);
+                    sendResponse({ success: true });
+                    break;
+                    
+                case 'stopAutomation':
+                    this.stopAutomation();
+                    sendResponse({ success: true });
+                    break;
+                    
+                case 'commentPosted':
+                    await this.handleCommentPosted(message.success, message.url);
+                    sendResponse({ success: true });
+                    break;
                 
-            case 'stopAutomation':
-                this.stopAutomation();
-                break;
-                
-            case 'commentPosted':
-                await this.handleCommentPosted(message.success, message.url);
-                break;
-                
-            case 'navigationComplete':
-                await this.handleNavigationComplete();
-                break;
+                case 'removeUrlFromStorage':
+                    const result = await this.removeUrlFromStorage(message.url);
+                    sendResponse(result);
+                    break;
+                    
+                case 'getNextUrl':
+                    const nextUrlResult = await this.getNextUrl();
+                    sendResponse(nextUrlResult);
+                    break;
+                    
+                case 'getDelaySettings':
+                    const delaySettings = this.getDelaySettings();
+                    sendResponse(delaySettings);
+                    break;
+                    
+                case 'automationComplete':
+                    this.handleAutomationComplete();
+                    sendResponse({ success: true });
+                    break;
+                    
+                case 'getAutomationStatus':
+                    // Check if automation should be restored from storage
+                    await this.restoreAutomationStateIfNeeded();
+                    sendResponse({
+                        success: true,
+                        isRunning: this.isRunning,
+                        comment: this.automationData?.comment || ''
+                    });
+                    break;
+                    
+                case 'navigationComplete':
+                    await this.handleNavigationComplete();
+                    sendResponse({ success: true });
+                    break;
+                    
+                default:
+                    sendResponse({ success: false, error: 'Unknown action' });
+            }
+        } catch (error) {
+            console.error('Error handling message:', error);
+            sendResponse({ success: false, error: error.message });
         }
     }
     
@@ -60,17 +103,24 @@ class TikTokAutomationBackground {
     }
     
     stopAutomation() {
+        console.log('Stopping automation...');
         this.isRunning = false;
         this.currentTabId = null;
-        this.automationData = null;
+        // Don't immediately null the automation data in case other operations are using it
+        setTimeout(() => {
+            this.automationData = null;
+        }, 1000); // Give other operations 1 second to finish
         this.currentIndex = 0;
         this.processedUrls = [];
     }
     
     async processNextUrl() {
-        if (!this.isRunning || this.currentIndex >= this.automationData.urls.length) {
-            // Automation complete
-            const remainingUrls = this.automationData.urls.filter(url => !this.processedUrls.includes(url));
+        // Add null checks to prevent errors
+        if (!this.isRunning || !this.automationData || !this.automationData.urls || 
+            this.currentIndex >= this.automationData.urls.length) {
+            // Automation complete or invalid state
+            const remainingUrls = this.automationData && this.automationData.urls ? 
+                this.automationData.urls.filter(url => !this.processedUrls.includes(url)) : [];
             this.sendMessage('automationComplete', { remainingUrls });
             this.stopAutomation();
             return;
@@ -92,10 +142,12 @@ class TikTokAutomationBackground {
             
             // Wait a bit for navigation to complete
             setTimeout(() => {
-                this.sendMessageToContent('startCommentProcess', {
-                    comment: this.automationData.comment,
-                    url: currentUrl
-                });
+                if (this.automationData && this.automationData.comment) {
+                    this.sendMessageToContent('startCommentProcess', {
+                        comment: this.automationData.comment,
+                        url: currentUrl
+                    });
+                }
             }, 3000);
             
         } catch (error) {
@@ -140,6 +192,108 @@ class TikTokAutomationBackground {
         const min = this.automationData.minDelay;
         const max = this.automationData.maxDelay;
         return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+    
+    async removeUrlFromStorage(urlToRemove) {
+        try {
+            console.log('Removing URL from storage:', urlToRemove);
+            const result = await chrome.storage.local.get(['urls']);
+            
+            if (result.urls) {
+                const currentUrls = result.urls
+                    .split('\n')
+                    .map(url => url.trim())
+                    .filter(url => url.length > 0);
+                
+                const updatedUrls = currentUrls.filter(url => url !== urlToRemove);
+                
+                await chrome.storage.local.set({
+                    urls: updatedUrls.join('\n')
+                });
+                
+                console.log(`Removed URL from storage. Remaining: ${updatedUrls.length} URLs`);
+                
+                // Send message to popup to update the textarea
+                this.sendMessage('updateUrls', { urls: updatedUrls.join('\n') });
+                
+                return {
+                    success: true,
+                    remainingUrls: updatedUrls,
+                    remainingCount: updatedUrls.length
+                };
+            }
+            
+            return { success: false, error: 'No URLs found in storage' };
+            
+        } catch (error) {
+            console.error('Error removing URL from storage:', error);
+            return { success: false, error: error.message };
+        }
+    }
+    
+    handleAutomationComplete() {
+        console.log('Automation completed - all URLs processed');
+        this.isRunning = false;
+        // Don't immediately null the automation data in case other operations are using it
+        setTimeout(() => {
+            this.automationData = null;
+        }, 1000); // Give other operations 1 second to finish
+        this.currentIndex = 0;
+        this.processedUrls = [];
+        
+        // Notify popup that automation is complete
+        this.sendMessage('automationComplete', { 
+            message: 'All videos have been processed successfully!',
+            remainingUrls: []
+        });
+    }
+    
+    async getNextUrl() {
+        try {
+            const result = await chrome.storage.local.get(['urls']);
+            
+            if (result.urls) {
+                const urls = result.urls
+                    .split('\n')
+                    .map(url => url.trim())
+                    .filter(url => url.length > 0);
+                
+                const nextUrl = urls.length > 0 ? urls[0] : null;
+                
+                return {
+                    success: true,
+                    nextUrl: nextUrl,
+                    totalRemaining: urls.length
+                };
+            }
+            
+            return { success: true, nextUrl: null, totalRemaining: 0 };
+            
+        } catch (error) {
+            console.error('Error getting next URL:', error);
+            return { success: false, error: error.message, nextUrl: null };
+        }
+    }
+    
+    getDelaySettings() {
+        if (this.automationData) {
+            return {
+                success: true,
+                minDelay: this.automationData.minDelay || 10,
+                maxDelay: this.automationData.maxDelay || 30
+            };
+        } else {
+            return {
+                success: true,
+                minDelay: 10,
+                maxDelay: 30
+            };
+        }
+    }
+    
+    async handleNavigationComplete() {
+        console.log('Navigation complete');
+        // This method can be used for any post-navigation logic
     }
     
     sendMessage(action, data = {}) {
