@@ -132,6 +132,11 @@ class TikTokAutomationBackground {
     }
     
     getRandomDelay() {
+        // Add null check to prevent TypeError
+        if (!this.automationData) {
+            return 5; // Default delay if data not available
+        }
+        
         const min = this.automationData.minDelay;
         const max = this.automationData.maxDelay;
         return Math.floor(Math.random() * (max - min + 1)) + min;
