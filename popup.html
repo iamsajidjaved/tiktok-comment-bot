@@ -12,6 +12,17 @@
             <h1>TikTok Comment Automation</h1>
         </div>
         
+        <div class="info-section">
+            <div class="info-item">
+                <span class="info-label">Published:</span>
+                <span id="publishedCount" class="info-value">0</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Remaining:</span>
+                <span id="remainingCount" class="info-value">0</span>
+            </div>
+        </div>
+        
         <div class="section">
             <label for="urls">TikTok Video URLs</label>
             <textarea 
@@ -42,13 +53,9 @@
         </div>
         
         <div class="controls">
+            <button id="saveBtn" class="btn btn-success">Save</button>
             <button id="startBtn" class="btn btn-primary">Start</button>
             <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
-        </div>
-        
-        <div class="status">
-            <div id="status">Ready</div>
-            <div id="progress"></div>
         </div>
     </div>
     

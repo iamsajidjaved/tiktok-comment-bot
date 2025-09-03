@@ -2066,25 +2066,23 @@ class TikTokContentScript {
     
     async removeUrlFromStorage(url) {
         try {
-            const response = await this.sendMessageSafely({
-                action: 'removeUrlFromStorage',
-                url: url
-            });
+            console.log('Removing URL from localStorage:', url);
             
-            if (!response) {
-                console.log('Extension context invalidated - using localStorage fallback to remove URL');
-                // Fallback: use localStorage to manage URLs when extension context is invalid
-                this.removeUrlFromLocalStorage(url);
-                return true;
+            // Use localStorage directly - most reliable method
+            this.removeUrlFromLocalStorage(url);
+            
+            // Also try to sync with extension storage as backup
+            try {
+                const response = await this.sendMessageSafely({
+                    action: 'removeUrlFromStorage',
+                    url: url
+                });
+                console.log('Sync with extension storage:', response ? 'success' : 'failed');
+            } catch (error) {
+                console.log('Extension sync failed, but localStorage removal succeeded');
             }
             
-            if (response && response.success) {
-                console.log('URL removed from storage:', url);
-                return true;
-            } else {
-                console.error('Failed to remove URL from storage:', response?.error || 'Unknown error');
-                return false;
-            }
+            return true;
         } catch (error) {
             console.error('Error removing URL from storage:', error);
             return false;
@@ -2097,11 +2095,26 @@ class TikTokContentScript {
             if (urlsData) {
                 const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
                 const updatedUrls = urls.filter(url => url !== urlToRemove);
+                
+                // Save updated URLs back to localStorage
                 localStorage.setItem('tikTokExtensionUrls', updatedUrls.join('\n'));
-                console.log('URL removed from localStorage:', urlToRemove);
+                
+                console.log(`URL removed from localStorage: ${urlToRemove}`);
+                console.log(`Remaining URLs: ${updatedUrls.length}`);
+                
+                // Notify popup to update its display
+                this.sendMessageSafely({
+                    action: 'updateUrls',
+                    urls: updatedUrls.join('\n')
+                });
+                
+                return true;
             }
+            console.log('No URLs found in localStorage to remove');
+            return false;
         } catch (error) {
             console.error('Error removing URL from localStorage:', error);
+            return false;
         }
     }
     
@@ -2110,12 +2123,40 @@ class TikTokContentScript {
             const urlsData = localStorage.getItem('tikTokExtensionUrls');
             if (urlsData) {
                 const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
-                return urls.length > 0 ? urls[0] : null;
+                const nextUrl = urls.length > 0 ? urls[0] : null;
+                console.log(`Next URL from localStorage: ${nextUrl}`);
+                console.log(`Total URLs remaining: ${urls.length}`);
+                return nextUrl;
             }
+            console.log('No URLs found in localStorage');
             return null;
         } catch (error) {
             console.error('Error getting next URL from localStorage:', error);
             return null;
+        }
+    }
+    
+    getAllUrlsFromLocalStorage() {
+        try {
+            const urlsData = localStorage.getItem('tikTokExtensionUrls') || '';
+            const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
+            console.log(`Total URLs in localStorage: ${urls.length}`);
+            return urls;
+        } catch (error) {
+            console.error('Error getting all URLs from localStorage:', error);
+            return [];
+        }
+    }
+    
+    saveUrlsToLocalStorage(urls) {
+        try {
+            const urlString = Array.isArray(urls) ? urls.join('\n') : urls;
+            localStorage.setItem('tikTokExtensionUrls', urlString);
+            console.log('URLs saved to localStorage');
+            return true;
+        } catch (error) {
+            console.error('Error saving URLs to localStorage:', error);
+            return false;
         }
     }
     

@@ -273,6 +273,11 @@ class TikTokAutomationBackground {
                 status: `Comment posted successfully! Waiting before next video...`, 
                 type: 'success' 
             });
+            // Notify popup about successful comment posting
+            this.sendMessage('commentPublished', { 
+                publishedCount: this.processedUrls.length,
+                currentIndex: this.currentIndex + 1
+            });
         } else {
             this.sendMessage('updateStatus', { 
                 status: `Failed to post comment. Moving to next video...`, 
@@ -308,29 +313,25 @@ class TikTokAutomationBackground {
         try {
             console.log('Removing URL from storage:', urlToRemove);
             
-            // Try localStorage first (primary storage)
+            // Update localStorage first (primary storage)
+            const success = await this.removeFromLocalStorage('tikTokExtensionUrls', urlToRemove);
+            
+            // Also update chrome.storage as backup
             try {
-                const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
-                if (urlsData) {
-                    const currentUrls = urlsData
+                const result = await chrome.storage.local.get(['urls']);
+                if (result.urls) {
+                    const currentUrls = result.urls
                         .split('\n')
                         .map(url => url.trim())
                         .filter(url => url.length > 0);
                     
                     const updatedUrls = currentUrls.filter(url => url !== urlToRemove);
                     
-                    await this.saveToLocalStorage('tikTokExtensionUrls', updatedUrls.join('\n'));
+                    await chrome.storage.local.set({
+                        urls: updatedUrls.join('\n')
+                    });
                     
-                    console.log(`Removed URL from localStorage. Remaining: ${updatedUrls.length} URLs`);
-                    
-                    // Also update chrome.storage as backup
-                    try {
-                        await chrome.storage.local.set({
-                            urls: updatedUrls.join('\n')
-                        });
-                    } catch (error) {
-                        console.log('Failed to update chrome.storage backup');
-                    }
+                    console.log(`Updated chrome.storage. Remaining: ${updatedUrls.length} URLs`);
                     
                     // Send message to popup to update the textarea
                     this.sendMessage('updateUrls', { urls: updatedUrls.join('\n') });
@@ -342,37 +343,14 @@ class TikTokAutomationBackground {
                     };
                 }
             } catch (error) {
-                console.log('Failed to remove from localStorage, trying chrome.storage');
+                console.log('Chrome.storage update failed, but localStorage should be updated');
             }
             
-            // Fallback to chrome.storage
-            const result = await chrome.storage.local.get(['urls']);
-            
-            if (result.urls) {
-                const currentUrls = result.urls
-                    .split('\n')
-                    .map(url => url.trim())
-                    .filter(url => url.length > 0);
-                
-                const updatedUrls = currentUrls.filter(url => url !== urlToRemove);
-                
-                await chrome.storage.local.set({
-                    urls: updatedUrls.join('\n')
-                });
-                
-                console.log(`Removed URL from chrome.storage. Remaining: ${updatedUrls.length} URLs`);
-                
-                // Send message to popup to update the textarea
-                this.sendMessage('updateUrls', { urls: updatedUrls.join('\n') });
-                
-                return {
-                    success: true,
-                    remainingUrls: updatedUrls,
-                    remainingCount: updatedUrls.length
-                };
-            }
-            
-            return { success: false, error: 'No URLs found in storage' };
+            return { 
+                success: success, 
+                remainingUrls: [], 
+                remainingCount: 0 
+            };
             
         } catch (error) {
             console.error('Error removing URL from storage:', error);
@@ -582,7 +560,7 @@ class TikTokAutomationBackground {
         return null;
     }
     
-    async removeFromLocalStorage(key) {
+    async removeFromLocalStorage(key, urlToRemove = null) {
         try {
             let tabId = this.currentTabId;
             if (!tabId) {
@@ -593,17 +571,42 @@ class TikTokAutomationBackground {
             }
             
             if (tabId) {
-                await chrome.scripting.executeScript({
-                    target: { tabId: tabId },
-                    func: (key) => {
-                        localStorage.removeItem(key);
-                    },
-                    args: [key]
-                });
+                if (key === 'tikTokExtensionUrls' && urlToRemove) {
+                    // Special handling for URL removal
+                    const results = await chrome.scripting.executeScript({
+                        target: { tabId: tabId },
+                        func: (storageKey, urlToDelete) => {
+                            const urlsData = localStorage.getItem(storageKey);
+                            if (urlsData) {
+                                const urls = urlsData.split('\n').map(url => url.trim()).filter(url => url.length > 0);
+                                const updatedUrls = urls.filter(url => url !== urlToDelete);
+                                localStorage.setItem(storageKey, updatedUrls.join('\n'));
+                                console.log(`Removed URL from localStorage: ${urlToDelete}`);
+                                console.log(`Remaining URLs: ${updatedUrls.length}`);
+                                return { success: true, remainingCount: updatedUrls.length };
+                            }
+                            return { success: false, remainingCount: 0 };
+                        },
+                        args: [key, urlToRemove]
+                    });
+                    
+                    return results && results[0] && results[0].result && results[0].result.success;
+                } else {
+                    // Regular key removal
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tabId },
+                        func: (key) => {
+                            localStorage.removeItem(key);
+                        },
+                        args: [key]
+                    });
+                    return true;
+                }
             }
         } catch (error) {
             console.error('Failed to remove from localStorage:', error);
         }
+        return false;
     }
     
     sendMessage(action, data = {}) {

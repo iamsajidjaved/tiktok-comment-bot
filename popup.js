@@ -6,6 +6,7 @@ class TikTokCommentAutomation {
         this.minDelay = 10;
         this.maxDelay = 30;
         this.currentIndex = 0;
+        this.publishedCount = 0;
         
         this.init();
     }
@@ -14,23 +15,56 @@ class TikTokCommentAutomation {
         this.bindEvents();
         this.loadState();
         this.updateUI();
+        this.updateInfoDisplay();
     }
     
     bindEvents() {
+        document.getElementById('saveBtn').addEventListener('click', () => this.saveState());
         document.getElementById('startBtn').addEventListener('click', () => this.start());
         document.getElementById('stopBtn').addEventListener('click', () => this.stop());
-        
-        // Save state on input changes
-        document.getElementById('urls').addEventListener('input', () => this.saveState());
-        document.getElementById('comment').addEventListener('input', () => this.saveState());
-        document.getElementById('minDelay').addEventListener('input', () => this.saveState());
-        document.getElementById('maxDelay').addEventListener('input', () => this.saveState());
+        document.getElementById('urls').addEventListener('input', () => this.updateInfoDisplay());
     }
     
     async loadState() {
         try {
+            // Try localStorage first (primary storage) via content script
+            const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tabs.length > 0 && tabs[0].url && tabs[0].url.includes('tiktok.com')) {
+                try {
+                    const results = await chrome.scripting.executeScript({
+                        target: { tabId: tabs[0].id },
+                        func: () => {
+                            return {
+                                urls: localStorage.getItem('tikTokExtensionUrls') || '',
+                                comment: localStorage.getItem('tikTokExtensionComment') || '',
+                                minDelay: localStorage.getItem('tikTokExtensionMinDelay') || '10',
+                                maxDelay: localStorage.getItem('tikTokExtensionMaxDelay') || '30',
+                                isRunning: localStorage.getItem('tikTokExtensionRunning') === 'true',
+                                publishedCount: parseInt(localStorage.getItem('tikTokExtensionPublishedCount')) || 0
+                            };
+                        }
+                    });
+                    
+                    if (results && results[0] && results[0].result) {
+                        const data = results[0].result;
+                        document.getElementById('urls').value = data.urls;
+                        document.getElementById('comment').value = data.comment;
+                        document.getElementById('minDelay').value = data.minDelay;
+                        document.getElementById('maxDelay').value = data.maxDelay;
+                        this.isRunning = data.isRunning;
+                        this.publishedCount = data.publishedCount || 0;
+                        console.log('State loaded from localStorage via content script');
+                        this.updateInfoDisplay();
+                        return;
+                    }
+                } catch (error) {
+                    console.log('Failed to load from localStorage, trying chrome.storage');
+                }
+            }
+            
+            // Fallback to chrome.storage
             const result = await chrome.storage.local.get([
-                'urls', 'comment', 'minDelay', 'maxDelay', 'isRunning', 'currentIndex'
+                'urls', 'comment', 'minDelay', 'maxDelay', 'isRunning', 'currentIndex', 'publishedCount'
             ]);
             
             if (result.urls) document.getElementById('urls').value = result.urls;
@@ -40,10 +74,10 @@ class TikTokCommentAutomation {
             
             this.isRunning = result.isRunning || false;
             this.currentIndex = result.currentIndex || 0;
+            this.publishedCount = result.publishedCount || 0;
             
-            if (this.isRunning) {
-                this.updateStatus('Automation is running...', 'active');
-            }
+            this.updateInfoDisplay();
+            
         } catch (error) {
             console.error('Error loading state:', error);
         }
@@ -56,11 +90,35 @@ class TikTokCommentAutomation {
             minDelay: parseInt(document.getElementById('minDelay').value),
             maxDelay: parseInt(document.getElementById('maxDelay').value),
             isRunning: this.isRunning,
-            currentIndex: this.currentIndex
+            currentIndex: this.currentIndex,
+            publishedCount: this.publishedCount || 0
         };
         
         try {
+            // Save to chrome.storage
             await chrome.storage.local.set(data);
+            
+            // Also save to localStorage via content script if on TikTok page
+            const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tabs.length > 0 && tabs[0].url && tabs[0].url.includes('tiktok.com')) {
+                try {
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tabs[0].id },
+                        func: (urls, comment, minDelay, maxDelay, isRunning, publishedCount) => {
+                            localStorage.setItem('tikTokExtensionUrls', urls);
+                            localStorage.setItem('tikTokExtensionComment', comment);
+                            localStorage.setItem('tikTokExtensionMinDelay', minDelay.toString());
+                            localStorage.setItem('tikTokExtensionMaxDelay', maxDelay.toString());
+                            localStorage.setItem('tikTokExtensionRunning', isRunning ? 'true' : 'false');
+                            localStorage.setItem('tikTokExtensionPublishedCount', publishedCount.toString());
+                        },
+                        args: [data.urls, data.comment, data.minDelay, data.maxDelay, data.isRunning, data.publishedCount]
+                    });
+                    console.log('State synced to localStorage');
+                } catch (error) {
+                    console.log('Failed to sync to localStorage:', error);
+                }
+            }
         } catch (error) {
             console.error('Error saving state:', error);
         }
@@ -73,17 +131,14 @@ class TikTokCommentAutomation {
         const maxDelay = parseInt(document.getElementById('maxDelay').value);
         
         if (!urls) {
-            this.updateStatus('Please enter TikTok URLs', 'error');
             return;
         }
         
         if (!comment) {
-            this.updateStatus('Please enter a comment message', 'error');
             return;
         }
         
         if (minDelay >= maxDelay) {
-            this.updateStatus('Min delay must be less than max delay', 'error');
             return;
         }
         
@@ -92,7 +147,6 @@ class TikTokCommentAutomation {
             .filter(url => url && this.isValidTikTokUrl(url));
         
         if (this.currentUrls.length === 0) {
-            this.updateStatus('No valid TikTok URLs found', 'error');
             return;
         }
         
@@ -103,7 +157,6 @@ class TikTokCommentAutomation {
         
         await this.saveState();
         this.updateUI();
-        this.updateStatus(`Starting automation for ${this.currentUrls.length} videos...`, 'active');
         
         // Send message to background script to start automation
         chrome.runtime.sendMessage({
@@ -120,9 +173,9 @@ class TikTokCommentAutomation {
     async stop() {
         this.isRunning = false;
         this.currentIndex = 0;
+        this.publishedCount = 0;
         await this.saveState();
         this.updateUI();
-        this.updateStatus('Automation stopped', 'error');
         
         // Send message to background script to stop automation
         chrome.runtime.sendMessage({
@@ -137,47 +190,48 @@ class TikTokCommentAutomation {
     updateUI() {
         document.getElementById('startBtn').disabled = this.isRunning;
         document.getElementById('stopBtn').disabled = !this.isRunning;
+        this.updateInfoDisplay();
     }
     
-    updateStatus(message, type = '') {
-        const statusEl = document.querySelector('.status');
-        const statusTextEl = document.getElementById('status');
+    updateInfoDisplay() {
+        const urlsText = document.getElementById('urls').value.trim();
+        const currentUrls = urlsText ? urlsText.split('\n')
+            .map(url => url.trim())
+            .filter(url => url && this.isValidTikTokUrl(url)) : [];
         
-        statusEl.className = 'status' + (type ? ` ${type}` : '');
-        statusTextEl.textContent = message;
-    }
-    
-    updateProgress(current, total) {
-        const progressEl = document.getElementById('progress');
-        progressEl.textContent = `Processing ${current + 1} of ${total}`;
+        const remainingCount = currentUrls.length;
+        const publishedCount = this.publishedCount || 0;
+        
+        document.getElementById('publishedCount').textContent = publishedCount;
+        document.getElementById('remainingCount').textContent = remainingCount;
     }
 }
 
 // Listen for messages from background script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message.action === 'updateStatus') {
-        automation.updateStatus(message.status, message.type);
-    } else if (message.action === 'updateProgress') {
-        automation.updateProgress(message.current, message.total);
-    } else if (message.action === 'automationComplete') {
+    if (message.action === 'automationComplete') {
         automation.isRunning = false;
         automation.currentIndex = 0;
+        automation.publishedCount = 0;
         automation.saveState();
         automation.updateUI();
-        automation.updateStatus('Automation completed successfully!', 'success');
-        
-        // Update URLs textarea to remove processed URLs
-        document.getElementById('urls').value = message.remainingUrls.join('\n');
-        automation.saveState();
     } else if (message.action === 'updateUrls') {
         // Update the URLs textarea when a URL is removed
         document.getElementById('urls').value = message.urls;
         automation.saveState();
+        automation.updateInfoDisplay();
+    } else if (message.action === 'updateProgress') {
+        // Update progress tracking
+        automation.currentIndex = message.current;
+        automation.updateInfoDisplay();
+    } else if (message.action === 'commentPublished') {
+        // Update published count when a comment is successfully posted
+        automation.publishedCount = message.publishedCount || 0;
+        automation.updateInfoDisplay();
     } else if (message.action === 'automationError') {
         automation.isRunning = false;
         automation.saveState();
         automation.updateUI();
-        automation.updateStatus(`Error: ${message.error}`, 'error');
     }
 });
 
