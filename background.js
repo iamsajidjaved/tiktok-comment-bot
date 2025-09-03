@@ -14,6 +14,43 @@ class TikTokAutomationBackground {
             this.handleMessage(message, sender, sendResponse);
             return true; // Keep message channel open for async response
         });
+        
+        // Initialize published count from storage
+        this.initializePublishedCount();
+    }
+    
+    async initializePublishedCount() {
+        try {
+            // Use chrome.storage as primary for published count (more reliable)
+            try {
+                const result = await chrome.storage.local.get(['publishedCount']);
+                const storedCount = parseInt(result.publishedCount) || 0;
+                if (storedCount >= 0) {
+                    this.processedUrls = new Array(storedCount).fill('processed');
+                    console.log(`Initialized published count from chrome.storage: ${storedCount}`);
+                    return;
+                }
+            } catch (error) {
+                console.log('Failed to initialize from chrome.storage, trying localStorage');
+            }
+            
+            // Fallback to localStorage if chrome.storage fails
+            try {
+                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                if (tabs.length > 0 && tabs[0].url && tabs[0].url.includes('tiktok.com')) {
+                    const publishedCount = await this.getFromLocalStorage('tikTokExtensionPublishedCount');
+                    const storedCount = parseInt(publishedCount) || 0;
+                    if (storedCount >= 0) {
+                        this.processedUrls = new Array(storedCount).fill('processed');
+                        console.log(`Initialized published count from localStorage: ${storedCount}`);
+                    }
+                }
+            } catch (error) {
+                console.log('Failed to initialize from localStorage');
+            }
+        } catch (error) {
+            console.error('Error initializing published count:', error);
+        }
     }
     
     async handleMessage(message, sender, sendResponse) {
@@ -87,7 +124,8 @@ class TikTokAutomationBackground {
         this.isRunning = true;
         this.automationData = data;
         this.currentIndex = 0;
-        this.processedUrls = [];
+        // Don't reset processedUrls - preserve existing published count
+        // this.processedUrls = [];
         
         // Save automation state to localStorage as primary storage
         try {
@@ -164,7 +202,8 @@ class TikTokAutomationBackground {
             this.automationData = null;
         }, 1000); // Give other operations 1 second to finish
         this.currentIndex = 0;
-        this.processedUrls = [];
+        // Don't reset processedUrls - preserve published count even when stopping
+        // this.processedUrls = [];
     }
     
     async restoreAutomationStateIfNeeded() {
@@ -177,6 +216,7 @@ class TikTokAutomationBackground {
                 const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
                 const minDelay = await this.getFromLocalStorage('tikTokExtensionMinDelay');
                 const maxDelay = await this.getFromLocalStorage('tikTokExtensionMaxDelay');
+                const publishedCount = await this.getFromLocalStorage('tikTokExtensionPublishedCount');
                 
                 if (running === 'true' && comment && urlsData) {
                     console.log('Restoring automation state from localStorage');
@@ -188,7 +228,9 @@ class TikTokAutomationBackground {
                         maxDelay: parseInt(maxDelay) || 30
                     };
                     this.currentIndex = 0;
-                    this.processedUrls = [];
+                    // Restore processedUrls array to maintain published count
+                    const storedPublishedCount = parseInt(publishedCount) || 0;
+                    this.processedUrls = new Array(storedPublishedCount).fill('processed');
                     
                     // Get active tab
                     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -203,14 +245,16 @@ class TikTokAutomationBackground {
             
             // Fallback to chrome.storage if localStorage fails
             try {
-                const result = await chrome.storage.local.get(['automationRunning', 'automationData']);
+                const result = await chrome.storage.local.get(['automationRunning', 'automationData', 'publishedCount']);
                 
                 if (result.automationRunning && result.automationData) {
                     console.log('Restoring automation state from chrome.storage (fallback)');
                     this.isRunning = true;
                     this.automationData = result.automationData;
                     this.currentIndex = 0;
-                    this.processedUrls = [];
+                    // Restore processedUrls array to maintain published count
+                    const storedPublishedCount = parseInt(result.publishedCount) || 0;
+                    this.processedUrls = new Array(storedPublishedCount).fill('processed');
                     
                     // Get active tab
                     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -273,14 +317,23 @@ class TikTokAutomationBackground {
                 status: `Comment posted successfully! Waiting before next video...`, 
                 type: 'success' 
             });
+            
+            // Save published count to both storage systems
+            await this.saveToLocalStorage('tikTokExtensionPublishedCount', this.processedUrls.length.toString());
+            await chrome.storage.local.set({ publishedCount: this.processedUrls.length });
+            
             // Notify popup about successful comment posting
             this.sendMessage('commentPublished', { 
                 publishedCount: this.processedUrls.length,
-                currentIndex: this.currentIndex + 1
+                currentIndex: this.currentIndex + 1,
+                url: url
             });
         } else {
+            // Even on failure, remove the URL so automation continues
+            await this.removeUrlFromStorage(url);
+            
             this.sendMessage('updateStatus', { 
-                status: `Failed to post comment. Moving to next video...`, 
+                status: `Failed to post comment (video unavailable or error). Moving to next video...`, 
                 type: 'error' 
             });
         }
@@ -390,7 +443,8 @@ class TikTokAutomationBackground {
             this.automationData = null;
         }, 1000); // Give other operations 1 second to finish
         this.currentIndex = 0;
-        this.processedUrls = [];
+        // Don't reset processedUrls - preserve published count even when automation completes
+        // this.processedUrls = [];
         
         // Notify popup that automation is complete
         this.sendMessage('automationComplete', { 

@@ -94,6 +94,17 @@ textarea {
     min-height: 80px;
 }
 
+textarea[readonly] {
+    background-color: #f8fafc;
+    color: #64748b;
+    cursor: default;
+}
+
+textarea[readonly]:focus {
+    border-color: #d1d5db;
+    box-shadow: none;
+}
+
 .delay-controls {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -107,7 +118,7 @@ textarea {
 
 .controls {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
     gap: 8px;
     margin-bottom: 20px;
 }
@@ -129,6 +140,16 @@ textarea {
 
 .btn-success:hover:not(:disabled) {
     background: #059669;
+    transform: translateY(-1px);
+}
+
+.btn-warning {
+    background: #f59e0b;
+    color: white;
+}
+
+.btn-warning:hover:not(:disabled) {
+    background: #d97706;
     transform: translateY(-1px);
 }
 

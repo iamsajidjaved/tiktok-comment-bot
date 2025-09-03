@@ -24,11 +24,21 @@
         </div>
         
         <div class="section">
-            <label for="urls">TikTok Video URLs</label>
+            <label for="urls">TikTok Video URLs (Pending)</label>
             <textarea 
                 id="urls" 
                 placeholder="Paste TikTok video URLs, one per line..."
                 rows="6"
+            ></textarea>
+        </div>
+        
+        <div class="section">
+            <label for="publishedUrls">TikTok Video URLs (Published)</label>
+            <textarea 
+                id="publishedUrls" 
+                placeholder="Published URLs will appear here..."
+                rows="4"
+                readonly
             ></textarea>
         </div>
         
@@ -53,6 +63,7 @@
         </div>
         
         <div class="controls">
+            <button id="resetBtn" class="btn btn-warning">Reset</button>
             <button id="saveBtn" class="btn btn-success">Save</button>
             <button id="startBtn" class="btn btn-primary">Start</button>
             <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
