@@ -45,7 +45,7 @@ class TikTokAutomationBackground {
                     break;
                     
                 case 'getDelaySettings':
-                    const delaySettings = this.getDelaySettings();
+                    const delaySettings = await this.getDelaySettings();
                     sendResponse(delaySettings);
                     break;
                     
@@ -89,11 +89,29 @@ class TikTokAutomationBackground {
         this.currentIndex = 0;
         this.processedUrls = [];
         
-        // Save automation state to storage for recovery
-        await chrome.storage.local.set({
-            automationRunning: true,
-            automationData: data
-        });
+        // Save automation state to localStorage as primary storage
+        try {
+            // Use localStorage directly in content script context
+            await this.saveToLocalStorage('tikTokExtensionRunning', 'true');
+            await this.saveToLocalStorage('tikTokExtensionComment', data.comment);
+            await this.saveToLocalStorage('tikTokExtensionUrls', data.urls.join('\n'));
+            await this.saveToLocalStorage('tikTokExtensionMinDelay', data.minDelay.toString());
+            await this.saveToLocalStorage('tikTokExtensionMaxDelay', data.maxDelay.toString());
+            console.log('Automation state saved to localStorage');
+        } catch (error) {
+            console.log('Failed to save to localStorage, using chrome.storage as fallback');
+        }
+        
+        // Save automation state to chrome.storage as backup
+        try {
+            await chrome.storage.local.set({
+                automationRunning: true,
+                automationData: data,
+                urls: data.urls.join('\n')
+            });
+        } catch (error) {
+            console.error('Failed to save to chrome.storage:', error);
+        }
         
         // Get the active tab
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -118,11 +136,28 @@ class TikTokAutomationBackground {
         this.isRunning = false;
         this.currentTabId = null;
         
-        // Clear automation state from storage
-        chrome.storage.local.set({
-            automationRunning: false,
-            automationData: null
-        });
+        // Clear automation state from localStorage as primary storage
+        try {
+            this.removeFromLocalStorage('tikTokExtensionRunning');
+            this.removeFromLocalStorage('tikTokExtensionComment');
+            this.removeFromLocalStorage('tikTokExtensionUrls');
+            this.removeFromLocalStorage('tikTokExtensionMinDelay');
+            this.removeFromLocalStorage('tikTokExtensionMaxDelay');
+            console.log('Automation state cleared from localStorage');
+        } catch (error) {
+            console.log('Failed to clear localStorage');
+        }
+        
+        // Clear automation state from chrome.storage as backup
+        try {
+            chrome.storage.local.set({
+                automationRunning: false,
+                automationData: null,
+                urls: ''
+            });
+        } catch (error) {
+            console.error('Failed to clear chrome.storage:', error);
+        }
         
         // Don't immediately null the automation data in case other operations are using it
         setTimeout(() => {
@@ -133,13 +168,45 @@ class TikTokAutomationBackground {
     }
     
     async restoreAutomationStateIfNeeded() {
-        // If not currently running, check if we should restore from storage
+        // If not currently running, check if we should restore from localStorage first
         if (!this.isRunning) {
+            try {
+                // Try localStorage first (primary storage)
+                const running = await this.getFromLocalStorage('tikTokExtensionRunning');
+                const comment = await this.getFromLocalStorage('tikTokExtensionComment');
+                const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
+                const minDelay = await this.getFromLocalStorage('tikTokExtensionMinDelay');
+                const maxDelay = await this.getFromLocalStorage('tikTokExtensionMaxDelay');
+                
+                if (running === 'true' && comment && urlsData) {
+                    console.log('Restoring automation state from localStorage');
+                    this.isRunning = true;
+                    this.automationData = {
+                        comment: comment,
+                        urls: urlsData.split('\n').filter(url => url.trim().length > 0),
+                        minDelay: parseInt(minDelay) || 10,
+                        maxDelay: parseInt(maxDelay) || 30
+                    };
+                    this.currentIndex = 0;
+                    this.processedUrls = [];
+                    
+                    // Get active tab
+                    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                    if (tabs.length > 0) {
+                        this.currentTabId = tabs[0].id;
+                    }
+                    return;
+                }
+            } catch (error) {
+                console.log('Failed to restore from localStorage, trying chrome.storage');
+            }
+            
+            // Fallback to chrome.storage if localStorage fails
             try {
                 const result = await chrome.storage.local.get(['automationRunning', 'automationData']);
                 
                 if (result.automationRunning && result.automationData) {
-                    console.log('Restoring automation state from storage');
+                    console.log('Restoring automation state from chrome.storage (fallback)');
                     this.isRunning = true;
                     this.automationData = result.automationData;
                     this.currentIndex = 0;
@@ -152,7 +219,7 @@ class TikTokAutomationBackground {
                     }
                 }
             } catch (error) {
-                console.error('Error restoring automation state:', error);
+                console.error('Error restoring automation state from chrome.storage:', error);
             }
         }
     }
@@ -240,6 +307,45 @@ class TikTokAutomationBackground {
     async removeUrlFromStorage(urlToRemove) {
         try {
             console.log('Removing URL from storage:', urlToRemove);
+            
+            // Try localStorage first (primary storage)
+            try {
+                const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
+                if (urlsData) {
+                    const currentUrls = urlsData
+                        .split('\n')
+                        .map(url => url.trim())
+                        .filter(url => url.length > 0);
+                    
+                    const updatedUrls = currentUrls.filter(url => url !== urlToRemove);
+                    
+                    await this.saveToLocalStorage('tikTokExtensionUrls', updatedUrls.join('\n'));
+                    
+                    console.log(`Removed URL from localStorage. Remaining: ${updatedUrls.length} URLs`);
+                    
+                    // Also update chrome.storage as backup
+                    try {
+                        await chrome.storage.local.set({
+                            urls: updatedUrls.join('\n')
+                        });
+                    } catch (error) {
+                        console.log('Failed to update chrome.storage backup');
+                    }
+                    
+                    // Send message to popup to update the textarea
+                    this.sendMessage('updateUrls', { urls: updatedUrls.join('\n') });
+                    
+                    return {
+                        success: true,
+                        remainingUrls: updatedUrls,
+                        remainingCount: updatedUrls.length
+                    };
+                }
+            } catch (error) {
+                console.log('Failed to remove from localStorage, trying chrome.storage');
+            }
+            
+            // Fallback to chrome.storage
             const result = await chrome.storage.local.get(['urls']);
             
             if (result.urls) {
@@ -254,7 +360,7 @@ class TikTokAutomationBackground {
                     urls: updatedUrls.join('\n')
                 });
                 
-                console.log(`Removed URL from storage. Remaining: ${updatedUrls.length} URLs`);
+                console.log(`Removed URL from chrome.storage. Remaining: ${updatedUrls.length} URLs`);
                 
                 // Send message to popup to update the textarea
                 this.sendMessage('updateUrls', { urls: updatedUrls.join('\n') });
@@ -278,11 +384,28 @@ class TikTokAutomationBackground {
         console.log('Automation completed - all URLs processed');
         this.isRunning = false;
         
-        // Clear automation state from storage
-        chrome.storage.local.set({
-            automationRunning: false,
-            automationData: null
-        });
+        // Clear automation state from localStorage as primary storage
+        try {
+            this.removeFromLocalStorage('tikTokExtensionRunning');
+            this.removeFromLocalStorage('tikTokExtensionComment');
+            this.removeFromLocalStorage('tikTokExtensionUrls');
+            this.removeFromLocalStorage('tikTokExtensionMinDelay');
+            this.removeFromLocalStorage('tikTokExtensionMaxDelay');
+            console.log('Automation state cleared from localStorage');
+        } catch (error) {
+            console.log('Failed to clear localStorage');
+        }
+        
+        // Clear automation state from chrome.storage as backup
+        try {
+            chrome.storage.local.set({
+                automationRunning: false,
+                automationData: null,
+                urls: ''
+            });
+        } catch (error) {
+            console.error('Failed to clear chrome.storage:', error);
+        }
         
         // Don't immediately null the automation data in case other operations are using it
         setTimeout(() => {
@@ -300,6 +423,28 @@ class TikTokAutomationBackground {
     
     async getNextUrl() {
         try {
+            // Try localStorage first (primary storage)
+            try {
+                const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
+                if (urlsData) {
+                    const urls = urlsData
+                        .split('\n')
+                        .map(url => url.trim())
+                        .filter(url => url.length > 0);
+                    
+                    const nextUrl = urls.length > 0 ? urls[0] : null;
+                    
+                    return {
+                        success: true,
+                        nextUrl: nextUrl,
+                        totalRemaining: urls.length
+                    };
+                }
+            } catch (error) {
+                console.log('Failed to get URLs from localStorage, trying chrome.storage');
+            }
+            
+            // Fallback to chrome.storage
             const result = await chrome.storage.local.get(['urls']);
             
             if (result.urls) {
@@ -325,7 +470,7 @@ class TikTokAutomationBackground {
         }
     }
     
-    getDelaySettings() {
+    async getDelaySettings() {
         if (this.automationData) {
             return {
                 success: true,
@@ -333,16 +478,43 @@ class TikTokAutomationBackground {
                 maxDelay: this.automationData.maxDelay || 30
             };
         } else {
-            return {
-                success: true,
-                minDelay: 10,
-                maxDelay: 30
-            };
+            // Try to get from localStorage if automationData is not available
+            try {
+                const minDelayStr = await this.getFromLocalStorage('tikTokExtensionMinDelay');
+                const maxDelayStr = await this.getFromLocalStorage('tikTokExtensionMaxDelay');
+                const minDelay = minDelayStr ? parseInt(minDelayStr) : 10;
+                const maxDelay = maxDelayStr ? parseInt(maxDelayStr) : 30;
+                return {
+                    success: true,
+                    minDelay: minDelay,
+                    maxDelay: maxDelay
+                };
+            } catch (error) {
+                return {
+                    success: true,
+                    minDelay: 10,
+                    maxDelay: 30
+                };
+            }
         }
     }
     
     async getAllUrls() {
         try {
+            // Try localStorage first (primary storage)
+            try {
+                const urlsData = await this.getFromLocalStorage('tikTokExtensionUrls');
+                if (urlsData !== null) {
+                    return {
+                        success: true,
+                        urls: urlsData
+                    };
+                }
+            } catch (error) {
+                console.log('Failed to get URLs from localStorage, trying chrome.storage');
+            }
+            
+            // Fallback to chrome.storage
             const result = await chrome.storage.local.get(['urls']);
             return {
                 success: true,
@@ -357,6 +529,81 @@ class TikTokAutomationBackground {
     async handleNavigationComplete() {
         console.log('Navigation complete');
         // This method can be used for any post-navigation logic
+    }
+    
+    // LocalStorage helper methods that work through content script execution
+    async saveToLocalStorage(key, value) {
+        try {
+            let tabId = this.currentTabId;
+            if (!tabId) {
+                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                if (tabs.length > 0) {
+                    tabId = tabs[0].id;
+                }
+            }
+            
+            if (tabId) {
+                await chrome.scripting.executeScript({
+                    target: { tabId: tabId },
+                    func: (key, value) => {
+                        localStorage.setItem(key, value);
+                    },
+                    args: [key, value]
+                });
+            }
+        } catch (error) {
+            console.error('Failed to save to localStorage:', error);
+        }
+    }
+    
+    async getFromLocalStorage(key) {
+        try {
+            let tabId = this.currentTabId;
+            if (!tabId) {
+                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                if (tabs.length > 0) {
+                    tabId = tabs[0].id;
+                }
+            }
+            
+            if (tabId) {
+                const results = await chrome.scripting.executeScript({
+                    target: { tabId: tabId },
+                    func: (key) => {
+                        return localStorage.getItem(key);
+                    },
+                    args: [key]
+                });
+                return results && results[0] && results[0].result ? results[0].result : null;
+            }
+        } catch (error) {
+            console.error('Failed to get from localStorage:', error);
+        }
+        return null;
+    }
+    
+    async removeFromLocalStorage(key) {
+        try {
+            let tabId = this.currentTabId;
+            if (!tabId) {
+                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                if (tabs.length > 0) {
+                    tabId = tabs[0].id;
+                }
+            }
+            
+            if (tabId) {
+                await chrome.scripting.executeScript({
+                    target: { tabId: tabId },
+                    func: (key) => {
+                        localStorage.removeItem(key);
+                    },
+                    args: [key]
+                });
+            }
+        } catch (error) {
+            console.error('Failed to remove from localStorage:', error);
+        }
     }
     
     sendMessage(action, data = {}) {

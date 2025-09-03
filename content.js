@@ -311,7 +311,7 @@ class TikTokContentScript {
             }
             
             // Enhance comment with mentions and emojis to trigger Draft.js validation
-            const enhancedComment = this.enhanceCommentForTikTok(comment);
+            const enhancedComment = this.enhanceCommentForTikTok(comment, url);
             console.log('Enhanced comment:', enhancedComment);
             
             // Simulate very human-like typing with pauses
@@ -1896,24 +1896,23 @@ class TikTokContentScript {
         return true; // Assume success if no clear failure indicators
     }
     
-    enhanceCommentForTikTok(originalComment) {
+    enhanceCommentForTikTok(originalComment, videoUrl = '') {
+        // Extract publisher handle from URL
+        const publisherHandle = this.extractPublisherHandle(videoUrl);
+        
         // Common TikTok emojis that might trigger validation
         const commonEmojis = ['🔥', '💯', '😍', '🤩', '👏', '❤️', '😂', '🙌', '✨', '💫'];
         
-        // Common TikTok usernames/mentions (generic ones)
-        const commonMentions = ['@everyone', '@creator', '@user'];
-        
         // Randomly decide what enhancements to add
         const shouldAddEmoji = Math.random() < 0.7; // 70% chance
-        const shouldAddMention = Math.random() < 0.3; // 30% chance
         const shouldAddHashtag = Math.random() < 0.4; // 40% chance
         
         let enhancedComment = originalComment;
         
-        // Add mention at the beginning
-        if (shouldAddMention) {
-            const randomMention = commonMentions[Math.floor(Math.random() * commonMentions.length)];
-            enhancedComment = randomMention + ' ' + enhancedComment;
+        // Add publisher mention at the beginning if we found one
+        if (publisherHandle) {
+            enhancedComment = `${publisherHandle} ${enhancedComment}`;
+            console.log(`Added publisher mention: ${publisherHandle}`);
         }
         
         // Add emoji at the end
@@ -1930,6 +1929,41 @@ class TikTokContentScript {
         }
         
         return enhancedComment.trim();
+    }
+    
+    extractPublisherHandle(videoUrl) {
+        try {
+            if (!videoUrl || typeof videoUrl !== 'string') {
+                return null;
+            }
+            
+            // Extract handle from TikTok URL pattern: https://www.tiktok.com/@username/video/...
+            const urlPattern = /https?:\/\/(?:www\.)?tiktok\.com\/@([^\/]+)\/video\//i;
+            const match = videoUrl.match(urlPattern);
+            
+            if (match && match[1]) {
+                const handle = '@' + match[1];
+                console.log(`Extracted publisher handle: ${handle} from URL: ${videoUrl}`);
+                return handle;
+            }
+            
+            // Fallback: try to get from current page URL if videoUrl parameter is not provided
+            if (!videoUrl) {
+                const currentUrl = window.location.href;
+                const currentMatch = currentUrl.match(urlPattern);
+                if (currentMatch && currentMatch[1]) {
+                    const handle = '@' + currentMatch[1];
+                    console.log(`Extracted publisher handle from current URL: ${handle}`);
+                    return handle;
+                }
+            }
+            
+            console.log('Could not extract publisher handle from URL:', videoUrl);
+            return null;
+        } catch (error) {
+            console.error('Error extracting publisher handle:', error);
+            return null;
+        }
     }
     
     isElementVisible(element) {
