@@ -5,7 +5,6 @@ A professional Chrome extension for automating comments on TikTok videos with hu
 ## Features
 
 - **Dual URL Management**: Separate pending and published URL tracking
-- **Batch Processing**: Process multiple TikTok video URLs at once
 - **Human-like Automation**: Simulates real typing with random delays
 - **Smart Controls**: Start/stop/reset automation with full control
 - **Real-time Tracking**: Live count of published and remaining URLs
