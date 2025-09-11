@@ -175,13 +175,14 @@ class TikTokAutomationBackground {
         this.currentTabId = null;
         
         // Clear automation state from localStorage as primary storage
+        // BUT DO NOT clear URLs - only clear running state and comment
         try {
             this.removeFromLocalStorage('tikTokExtensionRunning');
             this.removeFromLocalStorage('tikTokExtensionComment');
-            this.removeFromLocalStorage('tikTokExtensionUrls');
+            // DON'T CLEAR: this.removeFromLocalStorage('tikTokExtensionUrls');
             this.removeFromLocalStorage('tikTokExtensionMinDelay');
             this.removeFromLocalStorage('tikTokExtensionMaxDelay');
-            console.log('Automation state cleared from localStorage');
+            console.log('Automation state cleared from localStorage (URLs preserved)');
         } catch (error) {
             console.log('Failed to clear localStorage');
         }
@@ -190,8 +191,8 @@ class TikTokAutomationBackground {
         try {
             chrome.storage.local.set({
                 automationRunning: false,
-                automationData: null,
-                urls: ''
+                automationData: null
+                // DON'T CLEAR urls: '' - preserve URLs for user
             });
         } catch (error) {
             console.error('Failed to clear chrome.storage:', error);

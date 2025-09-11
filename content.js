@@ -277,6 +277,16 @@ class TikTokContentScript {
         if (this.isProcessing) return;
         this.isProcessing = true;
         
+        console.log(`🚀 Starting comment process for: ${url}`);
+        console.log('⏱️ 3-minute timeout active - will move to next URL if stuck');
+        
+        // Set 3-minute timeout that will ALWAYS move to next URL
+        const timeoutId = setTimeout(async () => {
+            console.log('⚠️ 3-minute timeout reached - moving to next URL');
+            this.isProcessing = false;
+            await this.moveToNextUrlAfterTimeout(url);
+        }, 180000); // 3 minutes = 180,000ms
+        
         try {
             console.log('Starting comment process for:', url);
             
@@ -373,8 +383,20 @@ class TikTokContentScript {
                 url: url
             });
         } finally {
+            // Clear timeout if process completes normally
+            if (typeof timeoutId !== 'undefined') {
+                clearTimeout(timeoutId);
+            }
             this.isProcessing = false;
         }
+    }
+    
+    async moveToNextUrlAfterTimeout(currentUrl) {
+        console.log(`🔄 Timeout reached - moving to next URL: ${currentUrl}`);
+        
+        // Remove current URL from storage and process next
+        await this.removeUrlFromStorage(currentUrl);
+        await this.processNextUrl();
     }
     
     async waitForPageLoad() {
