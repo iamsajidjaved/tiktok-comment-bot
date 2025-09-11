@@ -3,8 +3,8 @@ class TikTokCommentAutomation {
         this.isRunning = false;
         this.currentUrls = [];
         this.currentComment = '';
-        this.minDelay = 10;
-        this.maxDelay = 30;
+        this.minDelay = 5;
+        this.maxDelay = 10;
         this.currentIndex = 0;
         this.publishedUrls = [];
         
@@ -39,8 +39,8 @@ class TikTokCommentAutomation {
                                 urls: localStorage.getItem('tikTokExtensionUrls') || '',
                                 publishedUrls: localStorage.getItem('tikTokExtensionPublishedUrls') || '',
                                 comment: localStorage.getItem('tikTokExtensionComment') || '',
-                                minDelay: localStorage.getItem('tikTokExtensionMinDelay') || '10',
-                                maxDelay: localStorage.getItem('tikTokExtensionMaxDelay') || '30',
+                                minDelay: localStorage.getItem('tikTokExtensionMinDelay') || '5',
+                                maxDelay: localStorage.getItem('tikTokExtensionMaxDelay') || '10',
                                 isRunning: localStorage.getItem('tikTokExtensionRunning') === 'true'
                             };
                         }

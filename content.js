@@ -2079,8 +2079,8 @@ class TikTokContentScript {
     
     calculateRandomDelay(delayResponse) {
         if (delayResponse && delayResponse.success) {
-            const min = delayResponse.minDelay || 10;
-            const max = delayResponse.maxDelay || 30;
+            const min = delayResponse.minDelay || 5;
+            const max = delayResponse.maxDelay || 10;
             return Math.floor(Math.random() * (max - min + 1)) + min;
         }
         return 15; // Default delay

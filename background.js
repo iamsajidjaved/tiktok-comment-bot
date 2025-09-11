@@ -225,8 +225,8 @@ class TikTokAutomationBackground {
                     this.automationData = {
                         comment: comment,
                         urls: urlsData.split('\n').filter(url => url.trim().length > 0),
-                        minDelay: parseInt(minDelay) || 10,
-                        maxDelay: parseInt(maxDelay) || 30
+                        minDelay: parseInt(minDelay) || 5,
+                        maxDelay: parseInt(maxDelay) || 10
                     };
                     this.currentIndex = 0;
                     // Restore processedUrls array to maintain published count
@@ -507,16 +507,16 @@ class TikTokAutomationBackground {
         if (this.automationData) {
             return {
                 success: true,
-                minDelay: this.automationData.minDelay || 10,
-                maxDelay: this.automationData.maxDelay || 30
+                minDelay: this.automationData.minDelay || 5,
+                maxDelay: this.automationData.maxDelay || 10
             };
         } else {
             // Try to get from localStorage if automationData is not available
             try {
                 const minDelayStr = await this.getFromLocalStorage('tikTokExtensionMinDelay');
                 const maxDelayStr = await this.getFromLocalStorage('tikTokExtensionMaxDelay');
-                const minDelay = minDelayStr ? parseInt(minDelayStr) : 10;
-                const maxDelay = maxDelayStr ? parseInt(maxDelayStr) : 30;
+                const minDelay = minDelayStr ? parseInt(minDelayStr) : 5;
+                const maxDelay = maxDelayStr ? parseInt(maxDelayStr) : 10;
                 return {
                     success: true,
                     minDelay: minDelay,
@@ -525,8 +525,8 @@ class TikTokAutomationBackground {
             } catch (error) {
                 return {
                     success: true,
-                    minDelay: 10,
-                    maxDelay: 30
+                    minDelay: 5,
+                    maxDelay: 10
                 };
             }
         }
